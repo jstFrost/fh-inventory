@@ -1,6 +1,6 @@
 # fh-inventory
 
-> **Status: pre-release (0.5.0).** It runs on a live server but is not finished: names, config keys and the item
+> **Status: pre-release (0.6.0).** It runs on a live server but is not finished: names, config keys and the item
 > format can still change before 1.0, and not everything has been tested in every situation. Feedback is welcome.
 
 A slot inventory for ArcaneMP in the style of ox_inventory: bag, clothing slots, give, drop and pick up,
