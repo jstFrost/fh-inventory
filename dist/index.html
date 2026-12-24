@@ -469,7 +469,9 @@ const equipName = (type) => (model.gearSlots || []).find((s) => k(s) === k(type)
 const equipItem = (name) => Object.entries(model.equipment || {}).find(([s]) => k(s) === k(name))?.[1] || null;
 
 // ---- painting: only the slots that changed are rebuilt ----
-const itemHtml = (it, withLabel) => `<div class="item"><img src="${esc(iconOf(it))}" alt="" draggable="false" onerror="this.onerror=null;this.src='${FALLBACK}'"/>${it.amount > 1 ? `<span class="q">${it.amount > 999 ? "999+" : it.amount}</span>` : ""}${withLabel ? `<span class="lb">${esc(labelOf(it))}</span>` : ""}</div>`;
+// Money is counted to the last coin; any other pile stops at 999+.
+const countOf = (it) => (it.kind === "money" ? Number(it.amount).toLocaleString("en-GB") : it.amount > 999 ? "999+" : it.amount);
+const itemHtml = (it, withLabel) => `<div class="item"><img src="${esc(iconOf(it))}" alt="" draggable="false" onerror="this.onerror=null;this.src='${FALLBACK}'"/>${it.amount > 1 ? `<span class="q">${countOf(it)}</span>` : ""}${withLabel ? `<span class="lb">${esc(labelOf(it))}</span>` : ""}</div>`;
 const signature = (it) => (it ? [it.key, it.amount, it.label, it.icon, it.itemId, model.gender, model.house].join("|") : "");
 function paintSlot(el, it, empty, extra, withLabel) {
   const sig = `${signature(it)}#${extra}`;
@@ -618,7 +620,7 @@ function showTip(it, from, x, y) {
   if (sig !== tipSig) {
     const r = rarityOf(it), d = /held by hogwarts legacy's native inventory/i.test(it.description || "") ? "" : it.description;
     const hint = from.gslot ? "Pick up" : from.sslot ? "Take out" : from.equip ? "Take off" : model.stash ? "Store" : slotOf(it) ? "Wear" : it.usable ? "Use" : "";
-    tip.innerHTML = `<h4>${esc(labelOf(it))}</h4>${r ? `<div class="rr" style="color:var(--r-${r})">${RARITY[r]}</div>` : ""}${d ? `<p>${esc(d)}</p>` : ""}<div class="meta">${esc(it.category || "")}${it.amount > 1 ? ` &middot; x${Number(it.amount)}` : ""}${it.weight ? ` &middot; ${Number(it.weight).toFixed(2)} kg` : ""}</div>${hint ? `<div class="hint">Double click: ${hint}</div>` : ""}`;
+    tip.innerHTML = `<h4>${esc(labelOf(it))}</h4>${r ? `<div class="rr" style="color:var(--r-${r})">${RARITY[r]}</div>` : ""}${d ? `<p>${esc(d)}</p>` : ""}<div class="meta">${esc(it.category || "")}${it.amount > 1 ? ` &middot; x${Number(it.amount).toLocaleString("en-GB")}` : ""}${it.weight ? ` &middot; ${Number(it.weight).toFixed(2)} kg` : ""}</div>${hint ? `<div class="hint">Double click: ${hint}</div>` : ""}`;
     tip.style.display = "block";
     tipW = tip.offsetWidth; tipH = tip.offsetHeight;
     tipSig = sig;
@@ -804,6 +806,7 @@ if (location.hash === "#demo") {
     it({ key: "n:Head_034_Basic:a", slot: 3, name: "Head_034_Basic", itemId: "Head_034_Basic", label: "Head 034 Basic", amount: 1, gearType: "Head", kind: "gear" }),
     it({ key: "n:BroomHouse:", slot: 5, source: "native", name: "BroomHouse", itemId: "BroomHouse", label: "House Broom", amount: 1, category: "Broom" }),
     it({ key: "c:wand:{}", slot: 4, source: "custom", name: "wand", label: "Wand", amount: 1, category: "Wands", description: "Holly wood, 11 inches, phoenix feather core." }),
+    it({ key: "n:Knuts:", slot: 6, source: "native", name: "Knuts", itemId: "Knuts", label: "Galleons", description: "Wizarding money.", icon: "./icons/coin.svg", category: "Money", kind: "money", amount: 1250 }),
     it({ key: "c:x:{}", slot: 9, name: "evil", label: '<img src=x onerror="window.__xss=1">', description: "<scr" + "ipt>window.__xss=2</scr" + "ipt>", amount: 2 }),
   ];
   const detail = {

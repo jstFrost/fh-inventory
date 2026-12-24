@@ -1,0 +1,16 @@
+{
+  "name": "hmp-inventory",
+  "version": "0.13.0",
+  "author": "FrostHub",
+  "description": "Stand-in for Foundations' hmp-inventory: banks, shops and businesses use the bag of fh-inventory.",
+  "license": "SEE LICENSE IN LICENSE",
+  "mafiahub": {
+    "serverScripts": ["dist/server.js"],
+    "exports": ["items", "inventory", "native", "status"],
+    "resourceDependencies": [
+      { "name": "hmp-lib", "version": "0.13.0" }
+    ],
+    "errorBehavior": "stop",
+    "priority": -725
+  }
+}

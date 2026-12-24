@@ -1,7 +1,6 @@
 # fh-inventory
 
-> **Status: pre-release (0.6.0).** It runs on a live server but is not finished: names, config keys and the item
-> format can still change before 1.0, and not everything has been tested in every situation. Feedback is welcome.
+> **Version 1.0.0.** Feedback and bug reports are welcome: open an issue or write on [Discord](https://discord.gg/GCX8B5fms).
 
 A slot inventory for ArcaneMP in the style of ox_inventory: bag, clothing slots, give, drop and pick up,
 personal stashes, food. **It needs nothing but ArcaneMP.**
@@ -38,6 +37,11 @@ Used only when they are present:
 - **Give**: drag onto a player in *Nearby*. **Drop**: drag onto *Ground*.
 - Staff: `/giveitem <item> [amount] [player]`, `/giveitem list`, `/stashpoint add <name> [radius] [label]`, `/stashpoint group <name> <group|none> [grade]`, `/stashpoint remove <name>`, `/stashes`.
 
+**Money** is an item of the bag, "Galleons": the game's own coins (item id `Knuts`), the same ones `hmp-banking` and `hmp-shops` charge, so
+there is one purse and never a copy. It can be split, given, dropped, picked up and stashed, weighs nothing and takes a slot; the total stays in
+the header. Staff: `/giveitem galleons 500 [player]` adds, `/removeitem galleons 200 [player]` subtracts. Scripts: `addItem`, `removeItem`, `getCount` and `hasItem` take `"galleons"`. Add
+`"money"` to `lockedKinds` if money must not change hands.
+
 A new character wears the clothes it receives (once; what you take off stays off). Turn it off with `autoDress: false`.
 
 For example, a basic school set for every new character (the school uniform and robe; the game decides their house colours):
@@ -57,7 +61,7 @@ For example, a basic school set for every new character (the school uniform and 
 | `startingGear`, `startingItems` | built-in store: what a new player receives |
 | `giveDistance`, `pickupDistance` | cm |
 | `maxDrops`, `maxDropsPerPlayer`, `dropLifetimeMinutes`, `dropModel`, `dropScale` | ground drops |
-| `lockedKinds` | game item kinds that cannot be given, dropped or stored (default `["tool"]`) |
+| `lockedKinds` | game item kinds that cannot be given, dropped or stored (default `["tool"]`; `"money"` locks money) |
 | `allowClothingTransfer`, `autoDress`, `hotbar`, `commands`, `admins`, `staffOnlyStashPoints`, `stashRadius` | as named |
 
 ## Creating items
@@ -199,6 +203,7 @@ inv.registerHook("use", ({ player, item }) => !(item.category === "Food" || item
 | --- | --- |
 | `registerItem(def)` | adds an item (see "Creating items"); `def.use(ctx)` runs when it is used. In `ctx`, set `ctx.cancelled = true` to refuse (the unit comes back) or `ctx.consume = false` to keep the item |
 | `getItem(name)` | the item definition, or nothing |
+| `listItems()` | every item of this inventory (not the game's own) |
 | `addItem(player, name, amount, metadata?)` | gives items (a game item id also works); rejects when there is no room |
 | `removeItem(player, name, amount, metadata?)` | takes items |
 | `getCount(player, name)` / `hasItem(player, name, amount = 1)` | how many the player has / whether at least `amount` |
@@ -238,6 +243,15 @@ inv.registerItem({ name: "sherbet_lemon", label: "Sherbet Lemon", weight: 0.05, 
 **5. Reacting to hunger**: listen to the `fh-hud` events (`fh-hud:hungerChanged`, `fh-hud:starving`, `fh-hud:thirstChanged`, `fh-hud:dehydrated`), see the `fh-hud` documentation.
 
 **6. A food of your own that does not use the `food` list**: register it with `registerItem` and `usable: true`, `consumable: true`, and in `use` call `Imports.get("fh-hud").addHunger(player, n)` / `addThirst`. The animation and prop are only played for items in `food`.
+
+## Foundations: bank and shops
+
+`hmp-banking` and `hmp-shops` work on the Galleons of the bag: a withdrawal or a sale adds them, a deposit or a purchase takes them,
+and an open bag shows it at once. The balance of an account stays at the bank; only cash is in the bag. A shop may sell the items of
+`items` and `food` by name (`"item": "apple"`).
+
+Foundations reaches the bag through a resource named `hmp-inventory`. Replace Foundations' own with the stand-in in
+[`compat/hmp-inventory`](compat/hmp-inventory/README.md): copy that folder to `resources/hmp-inventory`. Do not run Foundations' own next to fh-inventory: both would save the same Galleons.
 
 ## Security
 

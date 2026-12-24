@@ -7,6 +7,10 @@ const gearTypeOf = (itemId) => {
   const head = String(itemId || "").split("_")[0].toLowerCase();
   return GEAR_TYPES.find((t) => t.toLowerCase() === head) || null;
 };
+// The game's money. Its item id is Knuts; players (and hmp-banking, hmp-shops) know it as Galleons.
+const COIN_ID = "Knuts";
+const COIN = { label: "Galleons", description: "Wizarding money.", icon: "./icons/coin.svg", category: "Money", kind: "money" };
+const isCoinName = (name) => /^(knuts|galleons?|money)$/i.test(String(name || ""));
 const isCoin = (row) => /^knuts$/i.test(row.itemId || "");
 const pretty = (id) => String(id || "").replace(/_/g, " ").replace(/([a-z])([A-Z])/g, "$1 $2");
 
@@ -16,8 +20,9 @@ module.exports = function createNative(ctx) {
     try { return (player.inventory && player.inventory.list()) || []; } catch (_) { return []; }
   };
   const definition = (itemId) => { try { return catalog() && catalog().get(itemId); } catch (_) { return null; } };
-  const groups = (player) => rows(player).filter((r) => !isCoin(r) && !r.equipped).length;
+  const groups = (player) => rows(player).filter((r) => !r.equipped).length;
   function describe(itemId, fromStore) {
+    if (isCoin({ itemId })) return { ...COIN };
     const def = definition(itemId) || {};
     const type = gearTypeOf(itemId);
     return {
@@ -51,4 +56,4 @@ module.exports = function createNative(ctx) {
   }
   return { rows, definition, groups, describe, call, take, give };
 };
-Object.assign(module.exports, { GEAR_TYPES, gearTypeOf, isCoin, pretty });
+Object.assign(module.exports, { GEAR_TYPES, gearTypeOf, isCoin, isCoinName, COIN_ID, pretty });

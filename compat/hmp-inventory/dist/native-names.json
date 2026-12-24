@@ -1,0 +1,123 @@
+[
+ {
+  "name": "focus_potion",
+  "label": "Focus Potion",
+  "itemId": "AMFillPotion",
+  "itemType": "PotionUsable",
+  "aliases": []
+ },
+ {
+  "name": "thunderbrew",
+  "label": "Thunderbrew",
+  "itemId": "AutoDamagePotion",
+  "itemType": "PotionUsable",
+  "aliases": []
+ },
+ {
+  "name": "edurus_potion",
+  "label": "Edurus Potion",
+  "itemId": "Edurus",
+  "itemType": "PotionUsable",
+  "aliases": []
+ },
+ {
+  "name": "felix_felicis",
+  "label": "Felix Felicis",
+  "itemId": "FelixFelicis",
+  "itemType": "PotionUsable",
+  "aliases": []
+ },
+ {
+  "name": "invisibility_potion",
+  "label": "Invisibility Potion",
+  "itemId": "InvisibilityPotion",
+  "itemType": "PotionUsable",
+  "aliases": []
+ },
+ {
+  "name": "maxima_potion",
+  "label": "Maxima Potion",
+  "itemId": "Maxima",
+  "itemType": "PotionUsable",
+  "aliases": []
+ },
+ {
+  "name": "wiggenweld_potion",
+  "label": "Wiggenweld Potion",
+  "itemId": "WoundCleaning",
+  "itemType": "PotionUsable",
+  "aliases": []
+ },
+ {
+  "name": "chomping_cabbage",
+  "label": "Chinese Chomping Cabbage",
+  "itemId": "ChompingCabbage_Byproduct",
+  "itemType": "PlantUsable",
+  "aliases": []
+ },
+ {
+  "name": "mandrake",
+  "label": "Mandrake",
+  "itemId": "Mandrake_Byproduct",
+  "itemType": "PlantUsable",
+  "aliases": []
+ },
+ {
+  "name": "venomous_tentacula",
+  "label": "Venomous Tentacula",
+  "itemId": "VenomousTentacula_Byproduct",
+  "itemType": "PlantUsable",
+  "aliases": []
+ },
+ {
+  "name": "ashwinder_eggs",
+  "label": "Ashwinder Eggs",
+  "itemId": "AshwinderEggs",
+  "itemType": "Forageable",
+  "aliases": []
+ },
+ {
+  "name": "horklump_juice",
+  "label": "Horklump Juice",
+  "itemId": "HorklumpJuice",
+  "itemType": "Forageable",
+  "aliases": []
+ },
+ {
+  "name": "lacewing_flies",
+  "label": "Lacewing Flies",
+  "itemId": "LacewingFlies",
+  "itemType": "Forageable",
+  "aliases": []
+ },
+ {
+  "name": "leech_juice",
+  "label": "Leech Juice",
+  "itemId": "LeechJuice",
+  "itemType": "Forageable",
+  "aliases": []
+ },
+ {
+  "name": "moonstone",
+  "label": "Moonstone",
+  "itemId": "Moonstone",
+  "itemType": "Resource",
+  "aliases": []
+ },
+ {
+  "name": "fertiliser",
+  "label": "Fertiliser",
+  "itemId": "Fertiliser",
+  "itemType": "SanctuaryItem",
+  "aliases": []
+ },
+ {
+  "name": "galleons",
+  "label": "Galleons",
+  "itemId": "Knuts",
+  "itemType": "SPECIAL",
+  "aliases": [
+   "native:knuts"
+  ]
+ }
+]

@@ -13,7 +13,7 @@ const createNative = require("./lib/native.js");
 const createBuiltin = require("./lib/builtin.js");
 const createHrp = require("./lib/hrp.js");
 const { lower, messageOf, parsePayload, intIn, clampInt, text } = util;
-const { GEAR_TYPES, gearTypeOf, isCoin } = createNative;
+const { GEAR_TYPES, gearTypeOf, isCoin, isCoinName, COIN_ID } = createNative;
 
 const logger = {
   info: (m) => console.log(`[fh-inventory] ${m}`),
@@ -23,6 +23,20 @@ const logger = {
 const files = util.createFiles({ fs, path, logger });
 const soft = (name) => {
   try { const api = Imports.get(name); return api && Object.keys(api).length ? api : null; } catch (_) { return null; }
+};
+// The short number people see and type (1, 2, 3...): the lowest free one, kept for as long as the player is connected.
+// player.id is ArcaneMP's own and grows to eleven digits after a reconnect. The number lives on the player, so scripts
+// that use it agree on it whichever of them asks first, and each works without the others.
+const shownId = (player) => {
+  try {
+    const own = player.state.get("fhId");
+    if (own) return own;
+    const used = new Set(PlayerManager.getAll().filter((p) => p && p.id !== player.id && p.connected !== false).map((p) => p.state.get("fhId")));
+    let n = 1;
+    while (used.has(n)) n += 1;
+    player.state.set("fhId", n);
+    return n;
+  } catch (_) { return player.id; }
 };
 
 // ---- configuration
@@ -41,7 +55,7 @@ const DEFAULTS = {
   dropModel: "/Game/Environment/BanditCamps/Interactables/SM_Int_BCProps_Barrel_001_W.SM_Int_BCProps_Barrel_001_W",
   dropScale: 0.35,
   allowClothingTransfer: true,
-  lockedKinds: ["tool"],     // game item kinds that cannot be given, dropped or stored
+  lockedKinds: ["tool"],     // item kinds that cannot be given, dropped or stored; add "money" to keep money on its owner
   autoDress: true,           // a new character wears the clothes it was given, instead of finding them in the bag
   startingGear: [],          // built-in store: GearIDs a new player receives already worn, e.g. "Head_034_Basic"
   startingItems: [],         // built-in store: [{ "name": "apple", "amount": 3 }] ("name" may be a game item id)
@@ -75,7 +89,7 @@ const STASH_SLOTS = clampInt(config.stashSlots, 10, 500, 150);
 const HOTBAR = config.hotbar === true ? 5 : 0;
 const GIVE_DISTANCE = clampInt(config.giveDistance, 50, 5000, 300);
 const PICKUP_DISTANCE = clampInt(config.pickupDistance, 50, 5000, 250);
-const MAX_AMOUNT = 100000;
+const MAX_AMOUNT = 999999;           // the game's own limit for money
 const MAX_STACKS_PER_DROP = 24;
 const LOCKED = new Set(list(config.lockedKinds).map(lower));
 const DATA_DIR = path.resolve(process.cwd(), "data/fh-inventory");
@@ -101,11 +115,11 @@ function ownerOf(player) {
   const core = soft("hmp-core");
   if (core && core.characters) {
     const ch = characterOf(player);
-    return ch ? { key: safeKey(`c${ch.id}`), charId: ch.id, name: ch.name || player.nickname || `#${player.id}` } : null;
+    return ch ? { key: safeKey(`c${ch.id}`), charId: ch.id, name: ch.name || player.nickname || `#${shownId(player)}` } : null;
   }
-  return player.accountId ? { key: safeKey(`a${player.accountId}`), charId: null, name: player.nickname || `#${player.id}` } : null;
+  return player.accountId ? { key: safeKey(`a${player.accountId}`), charId: null, name: player.nickname || `#${shownId(player)}` } : null;
 }
-const nameOf = (player) => (ownerOf(player) || {}).name || player.nickname || `#${player.id}`;
+const nameOf = (player) => (ownerOf(player) || {}).name || player.nickname || `#${shownId(player)}`;
 
 function toast(player, type, description) {
   const lib = soft("fh-lib");
@@ -166,16 +180,16 @@ const isLent = (player, itemId) => Boolean(fittingHidden.get(player.id) && fitti
 // ---- the model: what the player sees
 const keyOf = (row) => (row.source === "custom" ? `c:${row.name}:${JSON.stringify(row.metadata || {})}` : `n:${row.itemId}:${row.variation || ""}`);
 function nativeRows(player) {
-  return native.rows(player).filter((r) => !isCoin(r) && !isLent(player, r.itemId) && r.count > 0).map((r) => {
+  return native.rows(player).filter((r) => !isLent(player, r.itemId) && r.count > 0).map((r) => {
     const gear = r.kind === "gear" || Boolean(gearTypeOf(r.itemId));
     const known = store.fromNative(r.itemId);
     const info = native.describe(r.itemId, known);
     const def = native.definition(r.itemId);
     return {
       source: "native", name: r.itemId, itemId: r.itemId, variation: r.variation || "", amount: r.count, ...info, weight: 0,
-      kind: r.kind || info.kind, gearType: gear ? gearTypeOf(r.itemId) : null, equipped: r.equipped === true,
+      kind: isCoin(r) ? info.kind : r.kind || info.kind, gearType: gear ? gearTypeOf(r.itemId) : null, equipped: r.equipped === true,
       identified: r.identified === true, stats: r.stats || null, appearanceOverride: r.appearanceOverride || "", metadata: {},
-      usable: !gear && (known && known.usable !== undefined ? known.usable === true : /potion|plant|consum/i.test(`${(def && def.itemType) || ""} ${info.category} ${r.itemId}`)),
+      usable: !gear && !isCoin(r) && (known && known.usable !== undefined ? known.usable === true : /potion|plant|consum/i.test(`${(def && def.itemType) || ""} ${info.category} ${r.itemId}`)),
     };
   });
 }
@@ -899,7 +913,7 @@ async function isStaff(player, permission) {
 }
 const findPlayer = (word) => {
   const w = lower(word).replace(/^#/, "");
-  return allPlayers().find((p) => String(p.id) === w) || allPlayers().find((p) => [p.nickname, p.name, nameOf(p)].some((n) => n && lower(n) === w)) || null;
+  return allPlayers().find((p) => String(shownId(p)) === w) || allPlayers().find((p) => String(p.id) === w) || allPlayers().find((p) => [p.nickname, p.name, nameOf(p)].some((n) => n && lower(n) === w)) || null;
 };
 
 async function stashCommand(player, cmd, args) {
@@ -964,25 +978,40 @@ async function stashCommand(player, cmd, args) {
   reply("Usage: /stashpoint add <name> [radius] [label] | /stashpoint group <name> <group|none> [grade] | /stashpoint remove <name> | /stashes");
 }
 
-async function giveCommand(player, args) {
-  const reply = (t) => player.sendChat && player.sendChat(`[giveitem] ${t}`);
+// /giveitem and /removeitem
+async function giveCommand(player, args, cmd = "giveitem") {
+  const taking = cmd === "removeitem";
+  const reply = (t) => player.sendChat && player.sendChat(`[${cmd}] ${t}`);
   if (!(await isStaff(player, "admin.inventory"))) {
-    logger.info(`#${player.id} may not use /giveitem (accountId ${player.accountId}; add it to "admins" to allow)`);
-    return reply("You do not have permission to use /giveitem.");
+    logger.info(`#${player.id} may not use /${cmd} (accountId ${player.accountId}; add it to "admins" to allow)`);
+    return reply(`You do not have permission to use /${cmd}.`);
   }
-  if (!args.length) return reply("Usage: /giveitem <item> [amount] [player id or name] | /giveitem list [search]");
+  if (!args.length) return reply(`Usage: /${cmd} <item> [amount] [player id or name] | /${cmd} list [search]`);
   if (lower(args[0]) === "list") {
     const q = lower(args[1]);
     const names = store.listItems().filter((d) => !q || lower(d.name).includes(q) || lower(d.label).includes(q)).map((d) => d.name).sort();
     if (!names.length) return reply("No items match.");
     return reply(`${names.length} item(s): ${names.slice(0, 60).join(", ")}${names.length > 60 ? ", ... (add a search word)" : ""}`);
   }
-  const amount = clampInt(args[1], 1, 999, 1);
+  const amount = clampInt(args[1], 1, isCoinName(itemWord(args[0])) ? MAX_AMOUNT : 999, 1);
   const target = args[2] ? findPlayer(args[2]) : player;
   if (!target) return reply(`Player '${args[2]}' not found.`);
+  if (taking) {
+    try {
+      const word = itemWord(args[0]);
+      const label = isCoin({ itemId: word }) ? native.describe(word).label : (store.getItem(word) || {}).label || word;
+      const owned = await getCount(target, args[0]);
+      if (owned < amount) return reply(`${target.id === player.id ? "You have" : `#${shownId(target)} has`} only ${owned} x ${label}: nothing was taken.`);
+      await removeItem(target, args[0], amount);
+      reply(`Taken ${amount} x ${label} from ${target.id === player.id ? "you" : `#${shownId(target)}`}.`);
+      if (target.id !== player.id) toast(target, "inform", `${amount} x ${label} taken from your bag.`);
+      logger.info(`removeitem: #${player.id} -> #${target.id}: ${text(args[0], 96)} x${amount}`);
+    } catch (error) { reply(`Could not take it: ${messageOf(error)}`); }
+    return;
+  }
   try {
     const label = await addItem(target, args[0], amount);
-    reply(`Given ${amount} x ${label} to ${target.id === player.id ? "you" : `#${target.id}`}.`);
+    reply(`Given ${amount} x ${label} to ${target.id === player.id ? "you" : `#${shownId(target)}`}.`);
     if (target.id !== player.id) toast(target, "inform", `You received ${amount} x ${label}.`);
     logger.info(`giveitem: #${player.id} -> #${target.id}: ${text(args[0], 96)} x${amount}`);
   } catch (error) { reply(`Could not give it: ${messageOf(error)}`); }
@@ -995,34 +1024,38 @@ Events.on("chatCommand", (player, _message, command, rawArgs) => {
   const report = (error) => logger.warn(`/${cmd} failed: ${messageOf(error)}`);
   if (OPEN_COMMANDS.has(cmd)) { if (limiter.allow(player.id)) open(player); }
   else if (cmd === "stashpoint" || cmd === "stashes") stashCommand(player, cmd, args).catch(report);
-  else if (cmd === "giveitem") giveCommand(player, args).catch(report);
+  else if (cmd === "giveitem" || cmd === "removeitem") giveCommand(player, args, cmd).catch(report);
 });
 
 // ---- API for other resources
 // A name is one of this inventory's items, or a game item id from InventoryCatalog.
+const itemWord = (name) => {
+  const word = text(name, 96).replace(/^native:/i, "");
+  return isCoinName(word) && !store.getItem(word) ? COIN_ID : word;
+};
 const isNativeId = (name) => { try { return InventoryCatalog.has(name); } catch (_) { return false; } };
 async function addItem(player, name, amount = 1, metadata) {
   const n = intIn(amount, 1, MAX_AMOUNT);
   if (n === null) throw new Error("Invalid amount.");
-  const word = text(name, 96).replace(/^native:/i, "");
+  const word = itemWord(name);
   const def = store.getItem(word) || (wantsHrp ? store.fromNative(word) : null);
   if (def) await store.add(player, def.name, n, metadata);
   else if (isNativeId(word)) await native.give(player, { itemId: word, amount: n, gearType: gearTypeOf(word), identified: true });
   else throw new Error(`Unknown item '${word}'.`);
   refresh(player);
-  return (def && def.label) || word;
+  return (def && def.label) || (isCoin({ itemId: word }) ? native.describe(word).label : word);
 }
 async function removeItem(player, name, amount = 1, metadata) {
   const n = intIn(amount, 1, MAX_AMOUNT);
   if (n === null) throw new Error("Invalid amount.");
-  const word = text(name, 96).replace(/^native:/i, "");
+  const word = itemWord(name);
   if (store.getItem(word)) await store.remove(player, word, n, metadata);
   else await native.take(player, { itemId: word, amount: n });
   refresh(player);
   return true;
 }
 async function getCount(player, name) {
-  const word = text(name, 96).replace(/^native:/i, "");
+  const word = itemWord(name);
   if (store.getItem(word)) return Number(await store.count(player, word)) || 0;
   return native.rows(player).filter((r) => lower(r.itemId) === lower(word)).reduce((t, r) => t + r.count, 0);
 }
@@ -1045,6 +1078,7 @@ const api = Object.freeze({
   wornWand, wearWand,
   registerItem: (def) => store.registerItem(def),
   getItem: (name) => store.getItem(name),
+  listItems: () => store.listItems().map(({ use, ...def }) => def),
   addItem, removeItem, getCount,
   hasItem: async (player, name, amount = 1) => (await getCount(player, name)) >= amount,
   open: (player) => open(player),
