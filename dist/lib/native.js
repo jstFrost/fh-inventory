@@ -16,9 +16,19 @@ const pretty = (id) => String(id || "").replace(/_/g, " ").replace(/([a-z])([A-Z
 
 module.exports = function createNative(ctx) {
   const { catalog, setTimeout, clearTimeout, before } = ctx;
-  const rows = (player) => {
-    try { return (player.inventory && player.inventory.list()) || []; } catch (_) { return []; }
-  };
+  // The game spells an item of its own in two ways (Back_103_Legendary is "BAck_103_Legendary" once worn), and ArcaneMP, which goes by
+  // the letter, then takes it for not worn. The variation says it is the same piece.
+  function rows(player) {
+    let list = [], worn = null;
+    try { list = (player.inventory && player.inventory.list()) || []; } catch (_) { return []; }
+    try { worn = player.gear && player.gear.equipped(); } catch (_) {}
+    for (const on of Object.values(worn || {})) {
+      if (!on || !on.itemId || !on.variation || list.some((r) => r.itemId === on.itemId)) continue;
+      const id = on.itemId.toLowerCase();
+      list = list.map((r) => (r.variation === on.variation && String(r.itemId).toLowerCase() === id ? { ...r, equipped: true } : r));
+    }
+    return list;
+  }
   const definition = (itemId) => { try { return catalog() && catalog().get(itemId); } catch (_) { return null; } };
   const groups = (player) => rows(player).filter((r) => !r.equipped).length;
   function describe(itemId, fromStore) {

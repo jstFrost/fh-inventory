@@ -1235,8 +1235,8 @@ function keep(player, leaving) {
   const key = restored.get(player.id);
   const owner = ownerOf(player);
   if (!key || (owner ? owner.key !== key : !leaving)) return;
-  let rows;
-  try { rows = player.inventory.list(); } catch (_) { return; }
+  try { player.inventory.list(); } catch (_) { return; }   // unreadable is not empty
+  const rows = native.rows(player);
   const record = store.record(key);
   record.native = rows.filter((r) => !isLent(player, r.itemId)).map((r) => ({ ...r }));
   store.save(key);

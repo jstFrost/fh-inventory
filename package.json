@@ -1,6 +1,6 @@
 {
   "name": "fh-inventory",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "license": "MIT",
   "description": "Standalone slot inventory for ArcaneMP (in the style of ox_inventory): equipment slots, give, ground drops, stashes. No other resource required.",
   "mafiahub": {

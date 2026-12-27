@@ -1,6 +1,6 @@
 # fh-inventory
 
-> **Version 1.0.0.** Feedback and bug reports are welcome: open an issue or write on [Discord](https://discord.gg/85mqp5gXMh).
+> **Version 1.0.1.** Feedback and bug reports are welcome: open an issue or write on [Discord](https://discord.gg/85mqp5gXMh).
 
 A slot inventory for ArcaneMP in the style of ox_inventory: bag, clothing slots, give, drop and pick up,
 personal stashes, food. **It needs nothing but ArcaneMP.**
