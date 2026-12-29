@@ -142,7 +142,10 @@
   }, 500);
 
   Events.on("resourceStop", (name) => {
+    wandScenes.delete(name);
     if (name !== RESOURCE) return;
+    noWand = null;
+    holdWand();
     for (const [key, fn] of binds) { try { Key.unbind(key, "down", fn); } catch (_) {} }
     binds.length = 0;
     lockControls(false);
@@ -213,6 +216,42 @@
   }
   Events.on("fh-inventory:broom", (raw) => { flyable = parse(raw).itemId || null; checkBroom(); });
   setInterval(checkBroom, 700);
+
+  // The wand: with "requireWand" there is no casting or aiming without a wand in the slot. The server says when.
+  // The game counts these holds per resource, so another script's own hold is not touched.
+  // A script whose scene needs the wand (the choosing of a wand) emits "fh-inventory:wandNeeded" { resource, needed } on this client.
+  let wandHeld = false, wandSaid = 0, noWand = null, wandText = "";
+  const wandScenes = new Set();
+  const attempt = (task) => { try { task(); } catch (error) { console.warn(`[fh-inventory] wand: ${error && error.message}`); } };
+  function sayWand() {
+    if (Date.now() - wandSaid < 3000) return;
+    wandSaid = Date.now();
+    if (wandText) attempt(() => Game.notify(`[inventory] ${wandText}`));
+  }
+  function holdWand() {
+    const on = noWand === true && !wandScenes.size;
+    if (on === wandHeld) return;
+    wandHeld = on;
+    attempt(() => LocalPlayer.setCastingEnabled(!on));
+    attempt(() => LocalPlayer.setAimEnabled(!on));
+    attempt(() => (on ? Spells.blockCasts(null) : Spells.unblockCasts()));
+    if (on) attempt(() => LocalPlayer.wand.unequip());
+  }
+  Events.on("fh-inventory:wand", (raw) => {
+    const { hold, say } = parse(raw), had = noWand === false;
+    noWand = hold === true;
+    wandText = typeof say === "string" ? say : wandText;
+    holdWand();
+    if (had && wandHeld) sayWand();
+  });
+  // The game puts a hold on the account of the script whose turn it is, and here that is the caller's: only our own timer changes it.
+  setInterval(holdWand, 150);
+  Events.on("fh-inventory:wandNeeded", (raw) => {
+    const scene = parse(raw);
+    if (!scene.resource) return;
+    if (scene.needed === true) wandScenes.add(scene.resource); else wandScenes.delete(scene.resource);
+  });
+  Events.on("localSpellCastBlocked", () => { if (wandHeld) sayWand(); });
 
   console.info("[fh-inventory] F2 = inventory");
 })();

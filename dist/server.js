@@ -12,6 +12,7 @@ const util = require("./lib/util.js");
 const createNative = require("./lib/native.js");
 const createBuiltin = require("./lib/builtin.js");
 const createHrp = require("./lib/hrp.js");
+const createLoot = require("./lib/loot.js");
 const { lower, messageOf, parsePayload, intIn, clampInt, text } = util;
 const { GEAR_TYPES, gearTypeOf, isCoin, isCoinName, COIN_ID } = createNative;
 
@@ -57,12 +58,16 @@ const DEFAULTS = {
   allowClothingTransfer: true,
   lockedKinds: ["tool"],     // item kinds that cannot be given, dropped or stored; add "money" to keep money on its owner
   autoDress: true,           // a new character wears the clothes it was given, instead of finding them in the bag
+  requireWand: true,         // no wand in the wand slot, no magic. Missing from an older file: off
+  wandMessage: "You need a wand in your wand slot.",
+  startingWand: true,        // a new player starts with a wand in the slot. Missing from an older file: off
   startingGear: [],          // built-in store: GearIDs a new player receives already worn, e.g. "Head_034_Basic"
   startingItems: [],         // built-in store: [{ "name": "apple", "amount": 3 }] ("name" may be a game item id)
   admins: [],                // accountIds allowed to use /giveitem and /stashpoint (hmp-admin is honoured too)
   stashSlots: 150,
   stashRadius: 200,
   staffOnlyStashPoints: true,
+  worldLoot: { ...createLoot.DEFAULTS }, // the game's own chests, pouches and pickups go in the bag (lib/loot.js)
   // Custom items. Fields: name, label, description, category, weight, maxStack, usable, consumable
   items: [],
   // food and drink. anim: eat | drink | drink_beer (the game's own clip, male and female versions).
@@ -76,11 +81,13 @@ const DEFAULTS = {
     { name: "pumpkin_juice", label: "Pumpkin Juice", description: "A chilled goblet of pumpkin juice.", hunger: 5, thirst: 25, weight: 0.4, maxStack: 10, category: "Drinks", anim: "drink", prop: "/Game/Environment/Hogwarts/Meshes/Food/SM_HW_Dishes_Goblet_A.SM_HW_Dishes_Goblet_A" },
   ],
 };
+// A file written by an earlier version does not say: its server keeps working as it did.
+const OLDER = { requireWand: false, startingWand: false };
 function loadConfig() {
   let saved = null;
-  try { saved = files.read(CONFIG_FILE); } catch (error) { logger.error(`Cannot read ${CONFIG_FILE}: ${messageOf(error)}`); return { ...DEFAULTS }; }
+  try { saved = files.read(CONFIG_FILE); } catch (error) { logger.error(`Cannot read ${CONFIG_FILE}: ${messageOf(error)}`); return { ...DEFAULTS, ...OLDER }; }
   if (!saved) { try { files.write(CONFIG_FILE, DEFAULTS, true); } catch (_) {} return { ...DEFAULTS }; }
-  return { ...DEFAULTS, ...saved };
+  return { ...DEFAULTS, ...OLDER, ...saved };
 }
 const config = loadConfig();
 const list = (v) => (Array.isArray(v) ? v : []);
@@ -134,7 +141,7 @@ const send = (player, event, payload) => { try { player.emit(event, JSON.stringi
 const wantsHrp = config.backend === "hrp";   // only when asked for: a resource named hrp-inventario may be just a compatibility layer
 const native = createNative({
   catalog: () => (typeof InventoryCatalog !== "undefined" ? InventoryCatalog : null),
-  setTimeout, clearTimeout,
+  setTimeout, clearTimeout, logger,
   // hrp-inventario's client hides the game's own "item added" banners when asked
   before: (player) => { if (wantsHrp) send(player, "hrp-inventario:quiet", { ms: 8000 }); },
 });
@@ -170,17 +177,25 @@ async function allowed(event, payload) {
 
 // ---- clothing shop fittings
 // Pieces lent for a fitting are in the game inventory so they show on the body, but never in the bag.
-const fittingHidden = new Map();  // playerId -> Set(itemId)
+// A piece is named { itemId, variation }: another one just like it that is the player's stays theirs. A plain item id names all of them.
+const fittingHidden = new Map();  // playerId -> Set("itemid" or "itemid:variation")
+const lentKey = (itemId, variation) => (variation ? `${lower(itemId)}:${variation}` : lower(itemId));
 const fitting = Object.freeze({
-  set(playerId, ids) { if (Array.isArray(ids) && ids.length) fittingHidden.set(playerId, new Set(ids.map(String))); else fittingHidden.delete(playerId); return true; },
+  set(playerId, pieces) {
+    const keys = (Array.isArray(pieces) ? pieces : []).map((p) => (p && typeof p === "object" ? lentKey(p.itemId, p.variation) : lentKey(p)));
+    if (keys.length) fittingHidden.set(playerId, new Set(keys)); else fittingHidden.delete(playerId);
+    return true;
+  },
   clear(playerId) { return fittingHidden.delete(playerId); },
 });
-const isLent = (player, itemId) => Boolean(fittingHidden.get(player.id) && fittingHidden.get(player.id).has(itemId));
+const isLent = (player, row) => { const held = fittingHidden.get(player.id); return Boolean(held) && (held.has(lentKey(row.itemId)) || held.has(lentKey(row.itemId, row.variation))); };
+// The game reports what it puts on without always saying which piece it is: any of that kind may be the lent one.
+const mayBeLent = (player, itemId) => [...(fittingHidden.get(player.id) || [])].some((key) => key.split(":")[0] === lower(itemId));
 
 // ---- the model: what the player sees
 const keyOf = (row) => (row.source === "custom" ? `c:${row.name}:${JSON.stringify(row.metadata || {})}` : `n:${row.itemId}:${row.variation || ""}`);
 function nativeRows(player) {
-  return native.rows(player).filter((r) => !isLent(player, r.itemId) && r.count > 0).map((r) => {
+  return native.rows(player).filter((r) => !isLent(player, r) && r.count > 0).map((r) => {
     const gear = r.kind === "gear" || Boolean(gearTypeOf(r.itemId));
     const known = store.fromNative(r.itemId);
     const info = native.describe(r.itemId, known);
@@ -245,7 +260,28 @@ function toldBroom(player, item, force) {
   lastBroom.set(player.id, itemId);
   send(player, "fh-inventory:broom", { itemId });
 }
+// Magic is kept from who has none in the slot. Nobody is held back between characters.
+const lastHold = new Map(), holdTimers = new Map(); // playerId -> what the client was last told, and the check that is due
+const welcoming = new Set(); // playerIds being given their starting items: the wand reaches its slot last, nothing is said until then
+function tellHold(player, worn, force) {
+  if (welcoming.has(player.id)) return;
+  const hold = config.requireWand === true && !worn && Boolean(ownerOf(player));
+  if (!force && (lastHold.get(player.id) || false) === hold) return;
+  lastHold.set(player.id, hold);
+  send(player, "fh-inventory:wand", { hold, say: text(config.wandMessage, 160) });
+}
+function checkHold(player, force) {
+  if (config.requireWand !== true && !force) return;
+  if (!ownerOf(player)) return tellHold(player, null, force);
+  if (holdTimers.has(player.id)) { if (!force) return; clearTimeout(holdTimers.get(player.id)); }
+  holdTimers.set(player.id, setTimeout(() => {
+    holdTimers.delete(player.id);
+    if (!playerById(player.id)) return;
+    lock([playerKey(player)], async () => { const { equipment } = await bagOf(player); if (force) tellHold(player, equipment.Wand, true); }).catch(() => {});
+  }, 80));
+}
 function toldWand(player, owner, item) {
+  tellHold(player, item);
   const metadata = item ? item.metadata || {} : null;
   const state = `${owner}:${JSON.stringify(metadata)}`;
   const before = lastWand.get(player.id);
@@ -375,6 +411,7 @@ async function push(player, force) {
   try { player.emit("fh-inventory:show", json); } catch (_) {}
 }
 function refresh(player, delay = 60, force = false) {
+  checkHold(player);
   if (!openFor.has(player.id)) return;
   if (force) lastSent.delete(player.id);
   if (pendingSend.has(player.id)) return;
@@ -611,6 +648,9 @@ function checkTransferable(player, item, amount) {
     if (amount !== 1) throw new Error("Invalid amount.");
   }
 }
+// Bags, shared stashes and the ground are files of their own. Who gave something up is written before who got it: a server that
+// dies in between may then lose it, but never finds it twice.
+function writeBag(player) { keep(player); const owner = ownerOf(player); if (owner && store.persistsNative) store.flush(owner.key); }
 const takeFromBag = (player, stack) => (stack.kind === "custom" ? store.remove(player, stack.name, stack.amount, stack.metadata) : native.take(player, stack));
 const putInBag = (player, stack) => (stack.kind === "custom" ? store.add(player, stack.name, stack.amount, stack.metadata) : native.give(player, stack));
 
@@ -641,6 +681,7 @@ onClient("give", (player, req) => {
       throw new Error(`${nameOf(target)} cannot carry that: ${messageOf(error)}`);
     }
     takeFromSlot(player, item, amount);
+    writeBag(player); writeBag(target);
     toast(player, "success", `Given ${amount}x ${stack.label} to ${nameOf(target)}`);
     toast(target, "inform", `Received ${amount}x ${stack.label} from ${nameOf(player)}`);
     logger.info(`give: #${player.id} ${nameOf(player)} -> #${target.id} ${nameOf(target)}: ${stack.label} x${amount}`);
@@ -656,7 +697,7 @@ const lifetime = () => clampInt(config.dropLifetimeMinutes, 1, 525600, 720) * 60
 
 function writeDrops() {
   clearTimeout(dropTimer); dropTimer = null;
-  try { files.write(DROP_FILE, { nextDropId, drops: [...drops.values()].map(({ obj, ...rest }) => rest) }); }
+  try { files.write(DROP_FILE, { nextDropId, drops: [...drops.values()].map(({ obj, ...rest }) => ({ ...rest, stacks: rest.stacks.filter((s) => s.amount > 0) })).filter((d) => d.stacks.length) }); }
   catch (error) { logger.warn(`Drops not saved: ${messageOf(error)}`); }
 }
 const saveDrops = () => { if (!dropTimer) dropTimer = setTimeout(writeDrops, 800); };
@@ -754,7 +795,9 @@ onClient("drop", (player, req) => act(player, [playerKey(player), "drops"], asyn
   await allowed("drop", { player, item: publicItem(item), amount });
   await takeFromBag(player, stack);
   takeFromSlot(player, item, amount);
+  writeBag(player);
   const drop = addToGround(pos, world, stack, owner.key);
+  writeDrops();
   toast(player, "inform", `Dropped ${amount}x ${stack.label}`);
   logger.info(`drop: #${player.id} ${nameOf(player)}: ${stack.label} x${amount} at ${drop.x},${drop.y},${drop.z}`);
   refreshAll();
@@ -769,10 +812,13 @@ onClient("pickup", (player, req) => act(player, [playerKey(player), "drops"], as
   if (!stack) throw new Error("That item is gone.");
   const amount = amountOf(req, stack.amount);
   await allowed("pickup", { player, item: { ...stack }, amount });
-  await putInBag(player, { ...stack, amount });
+  // Off the ground first, and back on it if the bag refuses.
   stack.amount -= amount;
-  if (stack.amount <= 0) drop.stacks.splice(index - 1, 1);
+  writeDrops();
+  try { await putInBag(player, { ...stack, amount }); } catch (error) { stack.amount += amount; writeDrops(); throw error; }
+  if (stack.amount <= 0) drop.stacks.splice(drop.stacks.indexOf(stack), 1);
   if (!drop.stacks.length) removeDrop(drop); else saveDrops();
+  writeBag(player);
   toast(player, "success", `Picked up ${amount}x ${stack.label}`);
   logger.info(`pickup: #${player.id} ${nameOf(player)}: ${stack.label} x${amount}`);
   refreshAll();
@@ -853,6 +899,7 @@ onClient("deposit", (player, req) => act(player, stashKeys(player), async () => 
   await allowed("deposit", { player, stash: name, shared, group: groupOf(point) || null, item: publicItem(item), amount });
   await store.deposit(player, name, stackFrom(item, amount), to, shared);
   takeFromSlot(player, item, amount);
+  writeBag(player);
   logger.info(`stash '${name}'${shared ? ` (${groupOf(point)})` : ""} #${player.id}: stored ${item.name} x${amount}`);
   refresh(player, 0);
 }));
@@ -870,6 +917,8 @@ onClient("withdraw", (player, req) => act(player, stashKeys(player), async () =>
   if (to !== null) { const other = keyAt(layout.map, to); if (other && other !== bagKey) throw new Error("That bag slot is taken."); }
   await allowed("withdraw", { player, stash: name, shared, group: groupOf(point) || null, item: { ...entry }, amount });
   await store.withdraw(player, name, from, amount, shared);
+  if (shared && store.flushShared) store.flushShared();
+  writeBag(player);
   if (to !== null) {
     const parts = layout.map.get(bagKey) || [];
     const here = parts.find((p) => p[0] === to);
@@ -1057,7 +1106,7 @@ async function removeItem(player, name, amount = 1, metadata) {
 async function getCount(player, name) {
   const word = itemWord(name);
   if (store.getItem(word)) return Number(await store.count(player, word)) || 0;
-  return native.rows(player).filter((r) => lower(r.itemId) === lower(word)).reduce((t, r) => t + r.count, 0);
+  return native.rows(player).filter((r) => !isLent(player, r) && lower(r.itemId) === lower(word)).reduce((t, r) => t + r.count, 0);
 }
 // The metadata of the wand in the slot, or null. Reading also reports a change (fh-inventory:wandChanged).
 const wornWand = (player) => lock([playerKey(player)], async () => {
@@ -1074,7 +1123,39 @@ const wearWand = (player) => lock([playerKey(player)], async () => {
   refresh(player);
   return true;
 });
+const freeSlots = (player) => lock([playerKey(player)], async () => Math.max(0, SLOTS - (await bagOf(player)).bag.length));
+// Boxes: clothes kept out of the bag by another script, such as a wardrobe. A piece is named { itemId, variation } and comes back as it was.
+const BOX = (name) => { if (!/^[a-z0-9_-]{1,40}$/i.test(String(name || ""))) throw new Error("Invalid box."); if (!store.persistsNative) throw new Error("Boxes need the built-in store."); return `box:${name}`; };
+const samePiece = (a, b) => Boolean(b) && a.itemId === b.itemId && (a.variation || "") === (b.variation || "");
+const boxed = async (player, name) => (await store.stashView(player, BOX(name), false)).items;
+const boxes = Object.freeze({
+  available: store.persistsNative === true,
+  list: (player, name) => lock([playerKey(player)], () => boxed(player, name)),
+  put: (player, name, piece, most = STASH_SLOTS) => lock([playerKey(player)], async () => {
+    const box = BOX(name), item = (await bagOf(player)).bag.find((i) => i.gearType && samePiece(i, piece));
+    if (!item) throw new Error("That piece is not in your bag.");
+    checkTransferable(player, item, 1);
+    if ((await boxed(player, name)).length >= most) throw new Error("There is no more room here.");
+    await store.deposit(player, box, stackFrom(item, 1), null, false);
+    takeFromSlot(player, item, 1); writeBag(player); refresh(player);
+    return true;
+  }),
+  // over: how many it may put past a full bag, for whoever puts as many away right after.
+  take: (player, name, piece, over = 0) => lock([playerKey(player)], async () => {
+    const entry = (await boxed(player, name)).find((i) => samePiece(i, piece));
+    if (!entry) throw new Error("That piece is not here any more.");
+    if ((await bagOf(player)).bag.length >= SLOTS + Math.min(GEAR_TYPES.length, Number(over) || 0)) throw new Error("No room in the bag.");
+    await store.withdraw(player, BOX(name), entry.slot, 1, false);
+    writeBag(player); refresh(player);
+    return true;
+  }),
+});
 const api = Object.freeze({
+  freeSlots, boxes,
+  // Their own things are back in place: before that, something missing says nothing.
+  isReady: (player) => { const owner = ownerOf(player); return Boolean(owner) && (!store.persistsNative || restored.get(player.id) === owner.key); },
+  // For a layer that answers in our name: the rows that are really the player's.
+  ownRows: (player) => native.rows(player).filter((r) => !isLent(player, r)),
   wornWand, wearWand,
   registerItem: (def) => store.registerItem(def),
   getItem: (name) => store.getItem(name),
@@ -1157,6 +1238,8 @@ function registerItems() {
       },
     })),
   ];
+  // fh-wand registers its own over this one.
+  if (!store.getItem("wand")) entries.unshift({ name: "wand", label: "Wand", description: "Without it there is no magic.", category: "Wands", icon: "./icons/wand.webp", weight: 0.1, maxStack: 1, usable: false, consumable: false });
   for (const def of entries) { try { store.registerItem(def); } catch (error) { logger.warn(`Item '${def && def.name}' not registered: ${messageOf(error)}`); } }
 }
 onClient("animResult", (player, req) => logger.info(`Animation on #${player.id}: ${text(req.anim, 80).replace(/[^\w/.-]/g, "")} ${text(req.result, 40).replace(/[^\w/.: -]/g, "")}`));
@@ -1166,7 +1249,7 @@ onClient("animResult", (player, req) => logger.info(`Animation on #${player.id}:
 const dressTimers = new Map();   // playerId -> timer
 async function dress(player, attempt) {
   if (!playerById(player.id) || !ownerOf(player) || (await store.dressed(player))) return;
-  const gear = native.rows(player).filter((r) => (r.kind === "gear" || gearTypeOf(r.itemId)) && !isLent(player, r.itemId));
+  const gear = native.rows(player).filter((r) => (r.kind === "gear" || gearTypeOf(r.itemId)) && !isLent(player, r));
   if (!gear.length) return;                                     // nothing given yet: the next change brings us back
   if (!gear.some((r) => r.equipped)) {
     const change = {};
@@ -1197,11 +1280,14 @@ function scheduleDress(player, delay, attempt = 1) {
 // ---- built-in store: the game inventory is saved here
 // player.inventory lasts only for the visit: the built-in store saves it and puts it back.
 const restored = new Map();   // playerId -> owner key whose items are in the game inventory (null: between characters)
+// The game holds a player to 20 pieces of clothing and refuses the rest: it gets room for a full bag, what is worn and what is lent.
+function roomForClothes(player) { try { if ("gearCapacity" in player.inventory) player.inventory.gearCapacity = Math.min(200, SLOTS + GEAR_TYPES.length * 3); } catch (_) {} }
 const restore = (player) => lock([playerKey(player)], () => restoreNow(player));
 async function restoreNow(player) {
   if (!store.persistsNative) return;
   const owner = ownerOf(player);
   if (!owner || restored.get(player.id) === owner.key) return;
+  roomForClothes(player);
   const switched = restored.has(player.id);
   restored.delete(player.id);                                    // nothing is saved while the two do not match
   const record = store.record(owner.key);
@@ -1212,9 +1298,14 @@ async function restoreNow(player) {
     return logger.error(`Items of ${owner.key} could not be restored, they are left as saved: ${messageOf(error)}`);
   }
   if (!playerById(player.id)) return;
+  settledAt.set(player.id, Number(player.inventory && player.inventory.revision) || 0);
   restored.set(player.id, owner.key);
-  if (record.isNew && !record.native) await welcome(player);
+  if (record.isNew && !record.native) {
+    welcoming.add(player.id);
+    try { await welcome(player); } finally { welcoming.delete(player.id); }
+  }
   keep(player);
+  checkHold(player);
   scheduleDress(player, 1500);
 }
 async function welcome(player) {
@@ -1227,6 +1318,13 @@ async function welcome(player) {
     try { await addItem(player, entry && entry.name, clampInt(entry && entry.amount, 1, 999, 1)); }
     catch (error) { logger.warn(`Starting item '${entry && entry.name}' refused: ${messageOf(error)}`); }
   }
+  if (config.startingWand === true) {
+    try {
+      await addItem(player, "wand", 1);
+      const item = (await bagOf(player)).bag.find(isWand);
+      if (item) await intoWandSlot(player, item.key, item.slot);
+    } catch (error) { logger.warn(`Starting wand refused: ${messageOf(error)}`); }
+  }
 }
 // Saves what the game inventory holds, under the owner it was restored for. With another character
 // (or none) in place it is not saved, except as the player leaves. Pieces lent for a fitting are left out.
@@ -1238,9 +1336,22 @@ function keep(player, leaving) {
   try { player.inventory.list(); } catch (_) { return; }   // unreadable is not empty
   const rows = native.rows(player);
   const record = store.record(key);
-  record.native = rows.filter((r) => !isLent(player, r.itemId)).map((r) => ({ ...r }));
+  record.native = rows.filter((r) => !isLent(player, r)).map((r) => ({ ...r }));
   store.save(key);
 }
+
+// ---- the game's own loot
+// Only for the player whose items are already in place, in their game too: what it holds before that is not loot.
+const settledAt = new Map();  // playerId -> the inventory revision their own items came back with
+function lootReady(player) {
+  const owner = ownerOf(player);
+  if (!owner) return false;
+  if (!store.persistsNative) return true;
+  if (restored.get(player.id) !== owner.key) return false;
+  try { const state = player.inventory.native(); return Boolean(state) && state.appliedRevision >= (settledAt.get(player.id) || 0); } catch (_) { return false; }
+}
+const loot = createLoot({ config: config.worldLoot, native, isCoin, util, allowed, ready: lootReady, lock, logger, playerKey, isLent: mayBeLent });
+Events.on("playerInventoryNativeDelta", (player, delta) => loot.onDelta(player, delta));
 
 // ---- lifecycle
 Events.on("playerInventoryUpdated", (player) => {
@@ -1270,12 +1381,16 @@ function forget(player, leaving) {
   closeState(player.id);
   lastWand.delete(player.id);
   lastBroom.delete(player.id);
+  clearTimeout(holdTimers.get(player.id));
+  holdTimers.delete(player.id);
+  if (leaving) lastHold.delete(player.id);
+  else if (lastHold.get(player.id)) { lastHold.set(player.id, false); send(player, "fh-inventory:wand", { hold: false }); }
   layouts.delete(player.id);
   clearTimeout(dressTimers.get(player.id));
   clearTimeout(pendingSend.get(player.id));
   dressTimers.delete(player.id);
   pendingSend.delete(player.id);
-  if (leaving) restored.delete(player.id);
+  if (leaving) { restored.delete(player.id); settledAt.delete(player.id); }
   else if (restored.has(player.id)) restored.set(player.id, null);   // what the game inventory holds now is nobody's: nothing is saved until the next restore
   if (key) store.release(key);
 }
@@ -1286,6 +1401,7 @@ Events.on("playerDisconnect", (player) => {
   fittingHidden.delete(player.id);
   endMeal(player);
   limiter.forget(player.id);
+  loot.forget(player.id);
 });
 Events.on("worldReady", (player) => { broadcastDrops(player); announceStashes(player); });
 onClient("hello", (player) => {
@@ -1293,6 +1409,7 @@ onClient("hello", (player) => {
   // The client starts out grounded: tell it which broom may fly (none without a character).
   if (ownerOf(player)) lock([playerKey(player)], async () => toldBroom(player, (await bagOf(player)).equipment.Broom, true)).catch(() => {});
   else toldBroom(player, null, true);
+  checkHold(player, true);
   broadcastDrops(player);
   announceStashes(player);
 });

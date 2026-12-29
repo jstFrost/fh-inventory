@@ -124,7 +124,9 @@ module.exports = function createBuiltin(ctx) {
     if (!def || !def.usable) throw new Error("This item cannot be used.");
     const consume = def.consumable === true;
     if (consume) await remove(player, def.name, 1, item.metadata);
-    const context = { player, item: def, metadata: item.metadata || {}, cancelled: false, consume };
+    const context = { player, item: def, metadata: item.metadata || {}, cancelled: false, consume,
+      // Another resource holds a copy of this: only these two reach us from there.
+      cancel() { context.cancelled = true; }, setConsume(take) { context.consume = take === true; } };
     try {
       if (typeof def.use === "function") await def.use(context);
       if (!context.cancelled) emit("fh-inventory:itemUsed", player, def.name, context.metadata);
@@ -192,9 +194,16 @@ module.exports = function createBuiltin(ctx) {
     if (!entry) throw new Error("Item not found in the stash.");
     const n = amount == null ? entry.amount : amount;
     if (n > entry.amount) throw new Error("Invalid amount.");
-    if (entry.native) await native.give(player, { kind: "native", ...entry.native, amount: n });
-    else await add(player, entry.name, n, entry.metadata);
+    // Out of the stash first: a server that dies in between must never find it in both places.
     r.stashes.set(point, entries(r, point).map((e) => (e.slot === slot ? { ...e, amount: e.amount - n } : e)).filter((e) => e.amount > 0));
+    try {
+      if (entry.native) await native.give(player, { kind: "native", ...entry.native, amount: n });
+      else await add(player, entry.name, n, entry.metadata);
+    } catch (error) {
+      const now = entries(r, point), left = now.find((e) => e.slot === slot);
+      r.stashes.set(point, left ? now.map((e) => (e === left ? { ...e, amount: e.amount + n } : e)) : [...now, { ...entry, amount: n }]);
+      throw error;
+    }
     save(key);
     if (box.key !== key) save(box.key);
     return { name: entry.native ? entry.native.itemId : entry.name, metadata: entry.metadata || {}, amount: n, native: Boolean(entry.native) };
@@ -204,6 +213,6 @@ module.exports = function createBuiltin(ctx) {
     name: "builtin", persistsNative: true, storesNativeInStash: true,
     registerItem, getItem, listItems, fromNative,
     custom, add, remove, count, use, layout, saveLayout, dressed, setDressed, stashView, deposit, withdraw,
-    record, save, flush, flushAll, release,
+    record, save, flush, flushAll, release, flushShared: () => flush(SHARED),
   };
 };

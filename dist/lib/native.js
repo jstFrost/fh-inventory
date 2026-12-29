@@ -41,28 +41,40 @@ module.exports = function createNative(ctx) {
       kind: def.kind || (fromStore && fromStore.kind) || (type ? "gear" : "item"),
     };
   }
-  function call(player, method, args) {
+  // late(result): the answer came after we had given up on it. Whoever asked has been told it failed, so it is undone.
+  function call(player, method, args, late) {
     return new Promise((resolve, reject) => {
+      let over = false;
       if (!player.inventory || typeof player.inventory[method] !== "function") return reject(new Error("The game inventory is not ready."));
-      const timer = setTimeout(() => reject(new Error("The game inventory did not answer.")), 8000);
+      const timer = setTimeout(() => { over = true; reject(new Error("The game inventory did not answer.")); }, 8000);
       const done = (error, result) => {
         clearTimeout(timer);
+        if (over) { if (!error && late) late(result || {}); return; }
         if (error) reject(Object.assign(new Error(error.message || error.code || "Refused."), { code: error.code }));
         else resolve(result);
       };
       try { before(player); player.inventory[method](...args, done); } catch (error) { clearTimeout(timer); reject(error); }
     });
   }
-  const take = (player, stack) => call(player, "remove", [stack.itemId, stack.amount, stack.variation ? { variation: stack.variation } : {}]);
+  const undo = (player, what, stack, work) => { work().catch((error) => ctx.logger.error(`#${player.id}: a late ${what} of ${stack.itemId} x${stack.amount} could not be undone: ${error.message}`)); };
+  const optionsOf = (stack) => (stack.variation ? { variation: stack.variation } : {});
+  const take = (player, stack) => call(player, "remove", [stack.itemId, stack.amount, optionsOf(stack)],
+    () => undo(player, "removal", stack, () => call(player, "give", [stack.itemId, stack.amount, giveOptions(stack)])));
   // A piece of clothing keeps its identity and its roll when it changes hands.
-  function give(player, stack) {
+  function giveOptions(stack) {
     const options = {};
     if (stack.variation) options.variation = stack.variation;
     if (stack.gearType) {
       options.identified = stack.identified === true;
       if (stack.stats) options.stats = stack.stats;
     }
-    return call(player, "give", [stack.itemId, stack.amount, options]);
+    return options;
+  }
+  function give(player, stack) {
+    return call(player, "give", [stack.itemId, stack.amount, giveOptions(stack)], (result) => {
+      const variation = (result.item && result.item.variation) || stack.variation || "";
+      undo(player, "gift", stack, () => call(player, "remove", [stack.itemId, stack.amount, variation ? { variation } : {}]));
+    });
   }
   return { rows, definition, groups, describe, call, take, give };
 };

@@ -1,6 +1,6 @@
 # fh-inventory
 
-> **Version 1.0.1.** Feedback and bug reports are welcome: open an issue or write on [Discord](https://discord.gg/85mqp5gXMh).
+> **Version 1.2.0.** Feedback and bug reports are welcome: open an issue or write on [Discord](https://discord.gg/85mqp5gXMh).
 
 A slot inventory for ArcaneMP in the style of ox_inventory: bag, clothing slots, give, drop and pick up,
 personal stashes, food. **It needs nothing but ArcaneMP.**
@@ -50,6 +50,33 @@ For example, a basic school set for every new character (the school uniform and 
 "startingGear": ["Outfit_003_Basic", "Back_001_Basic"]
 ```
 
+## Loot from the game's world
+
+What players take from the game's own chests, pouches, plants and pickups goes in the bag. It works without any setup; to change it, add
+this to `data/fh-inventory.json` (these are the defaults, leave out what you do not change) and restart the server:
+
+```json
+"worldLoot": {
+  "enabled": true,
+  "kinds": ["item", "gear", "money"],
+  "blocked": [],
+  "maxAmount": 50,
+  "maxMoney": 1000,
+  "maxPerMinute": 60
+}
+```
+
+- `kinds`: what may come in: `item` (potions, plants, ingredients), `gear` (clothes), `money`, and also `mount` and `tool`.
+- `blocked`: game item ids that never come in, e.g. `["FelixFelicis"]`.
+- `maxAmount`, `maxMoney`: the most of one item, and of Galleons, in one pickup. More is refused. `maxPerMinute`: pickups per player.
+- ArcaneMP learns of this loot from the player's own game, so a modified client could claim loot that is not there. Keep the limits low if
+  money matters on your server, or take `"money"` out of `kinds`. Chests placed by the server (`Lootables`, `hmp-loot`) are checked by
+  ArcaneMP and are not affected by these settings.
+- Trades with the game's own shopkeepers are not loot and are refused when recognised: the server does not see the payment. Use a shop resource instead.
+
+Run one inventory only. Next to Foundations' own `hmp-inventory` both save and restore the same items: see
+[`compat/hmp-inventory`](compat/hmp-inventory/README.md).
+
 ## Config (`data/fh-inventory.json`)
 
 | Key | Meaning |
@@ -57,7 +84,11 @@ For example, a basic school set for every new character (the school uniform and 
 | `backend` | `auto` or `builtin` (default: the built-in store), `hrp` (the `hrp-inventario` service, if you run it) |
 | `slots`, `maxWeight`, `stashSlots` | sizes (`maxWeight` applies to the built-in store; 0 = no limit) |
 | `items` | your items: `{ name, label, description, category, weight, maxStack, usable, consumable }` |
+| `worldLoot` | the game's own loot, see "Loot from the game's world" |
 | `food` | food and drink, with `hunger`, `thirst`, `anim` and `prop` |
+| `requireWand` | `true`: no casting or aiming without a wand in the wand slot. A script whose scene needs the wand can lift this on its player's client for a while: `Events.emit("fh-inventory:wandNeeded", { resource, needed: true })`, then `needed: false`. **Updating:** a config file without this key stays as it was (off); add it to switch it on |
+| `wandMessage` | what a player without a wand is told, in your language |
+| `startingWand` | `true`: a new player starts with a wand in the slot. Set it to `false` when `fh-wand` hands out the wands. Others get one with `/giveitem wand`, or from a shop with `"item": "wand"` |
 | `startingGear`, `startingItems` | built-in store: what a new player receives |
 | `giveDistance`, `pickupDistance` | cm |
 | `maxDrops`, `maxDropsPerPlayer`, `dropLifetimeMinutes`, `dropModel`, `dropScale` | ground drops |
@@ -103,8 +134,8 @@ Events.on("fh-inventory:itemUsed", (player, name) => {
 ```js
 const inv = Imports.get("fh-inventory").inventory;
 inv.registerItem({ name: "healing_draught", label: "Healing Draught", usable: true, consumable: true,
-  use(ctx) {                      // ctx: { player, item, metadata, cancelled, consume }
-    if (inCombat(ctx.player)) { ctx.cancelled = true; return; }   // your own rule; the unit comes back
+  use(ctx) {                      // ctx: { player, item, metadata, cancel(), setConsume(take) }
+    if (inCombat(ctx.player)) { ctx.cancel(); return; }   // your own rule; the unit comes back
     ctx.player.setHealth("max");
   } });
 ```
@@ -184,6 +215,7 @@ allows. If your hook throws, the error is logged and the action is **allowed**. 
 | `give` | `{ player, target, item, amount }` | giving to another player |
 | `drop` | `{ player, item, amount }` | dropping on the ground |
 | `pickup` | `{ player, item, amount }` | picking up a drop |
+| `loot` | `{ player, item, amount }` | taking in the game's own loot; here `item` has only `itemId`, `label`, `kind` and `variation` |
 | `deposit` | `{ player, stash, item, amount }` | putting an item into a stash (`stash` is its name) |
 | `withdraw` | `{ player, stash, item, amount }` | taking an item out of a stash |
 
@@ -201,7 +233,7 @@ inv.registerHook("use", ({ player, item }) => !(item.category === "Food" || item
 
 | Call | Does |
 | --- | --- |
-| `registerItem(def)` | adds an item (see "Creating items"); `def.use(ctx)` runs when it is used. In `ctx`, set `ctx.cancelled = true` to refuse (the unit comes back) or `ctx.consume = false` to keep the item |
+| `registerItem(def)` | adds an item (see "Creating items"); `def.use(ctx)` runs when it is used. In `ctx`, call `ctx.cancel()` to refuse (the unit comes back) or `ctx.setConsume(false)` to keep the item. Setting `ctx.cancelled` or `ctx.consume` from another resource does nothing: it holds a copy |
 | `getItem(name)` | the item definition, or nothing |
 | `listItems()` | every item of this inventory (not the game's own) |
 | `addItem(player, name, amount, metadata?)` | gives items (a game item id also works); rejects when there is no room |
@@ -212,7 +244,9 @@ inv.registerHook("use", ({ player, item }) => !(item.category === "Food" || item
 | `registerStash({ name, label, x, y, z, radius })` | a stash point; returns a function that removes it |
 | `wornWand(player)` / `wearWand(player)` | the metadata of the wand in the slot (or `null`) / puts a wand from the bag in the slot |
 
-`Imports.get("fh-inventory").fitting` is for clothing shops: `set(playerId, itemIds)` hides pieces lent for a fitting from the bag, `clear(playerId)` shows them again.
+`Imports.get("fh-inventory").fitting` is for clothing shops: `set(playerId, pieces)` hides pieces lent for a fitting, `{ itemId, variation }` each (or a plain item id), and `clear(playerId)` shows them again. What is lent is not shown, saved, counted, sold or dropped.
+
+For clothes, `inventory` also has `ownRows(player)` (what is really theirs, without what is lent), `freeSlots(player)`, `isReady(player)` and `boxes`: private storage for a script, `list(player, name)`, `put(player, name, piece, most)` and `take(player, name, piece)`.
 
 ### Recipes: food and drink
 
@@ -233,7 +267,7 @@ Events.on("fh-inventory:itemUsed", (player, name) => {
 ```js
 inv.registerItem({ name: "sherbet_lemon", label: "Sherbet Lemon", weight: 0.05, maxStack: 20, usable: true, consumable: true,
   use(ctx) {
-    if (isInClass(ctx.player)) { ctx.cancelled = true; ctx.player.sendChat("Not during the lesson!"); return; }
+    if (isInClass(ctx.player)) { ctx.cancel(); ctx.player.sendChat("Not during the lesson!"); return; }
     Imports.get("fh-hud").addHunger(ctx.player, 5);
   } });
 ```

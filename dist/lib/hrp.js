@@ -32,9 +32,13 @@ module.exports = function createHrp(ctx) {
     api().items.register({
       weight: 0.1, maxStack: 50, category: "Items", kind: "item",
       icon: "fw://resources/fh-inventory/dist/icons/item.svg", ...rest, resource: "fh-inventory",
-      async use(context) {
+      // `theirs` is a copy: a refusal goes back through its cancel(), or by the field on an older hmp-inventory.
+      async use(theirs) {
+        const context = { ...theirs, cancel() { context.cancelled = true; }, setConsume(take) { context.consume = take === true; } };
         if (handler) await handler(context);
-        if (!context.cancelled) emit("fh-inventory:itemUsed", context.player, def.name, context.metadata || {});
+        if (context.consume !== theirs.consume) { if (typeof theirs.setConsume === "function") theirs.setConsume(context.consume); else theirs.consume = context.consume; }
+        if (context.cancelled) { if (typeof theirs.cancel === "function") theirs.cancel(); else theirs.cancelled = true; }
+        else emit("fh-inventory:itemUsed", context.player, def.name, context.metadata || {});
       },
     });
     return true;

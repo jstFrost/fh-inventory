@@ -90,20 +90,24 @@ function createShim(ctx) {
 
   // ---- player.inventory. The answer of the server is final: the player's game copies it a moment later. Its delay is not
   // a failure, and must not be reported as one: a bank would give back money that has already been handed over.
-  function callNative(player, method, args, result) {
+  // An answer later than that is undone, for whoever asked has been told it failed.
+  function callNative(player, method, args, result, late) {
     return new Promise((resolve_, reject) => {
+      let over = false;
       if (!player || !player.inventory || typeof player.inventory[method] !== "function") return reject(new Error("The game inventory is not ready."));
-      const timer = setTimeout(() => reject(new Error("The game inventory did not answer.")), 8000);
+      const timer = setTimeout(() => { over = true; reject(new Error("The game inventory did not answer.")); }, 8000);
       try {
-        player.inventory[method](...args, (error) => {
+        player.inventory[method](...args, (error, answer) => {
           clearTimeout(timer);
+          if (over) { if (!error && late) late(answer || {}).catch((e) => logger && logger.error && logger.error(`#${player.id}: a late ${method} could not be undone: ${e.message}`)); return; }
           if (error) reject(Object.assign(new Error(error.message || error.code || "Refused."), { code: error.code }));
           else resolve_(result);
         });
       } catch (error) { clearTimeout(timer); reject(error); }
     });
   }
-  const rowsOf = (player) => { try { return (player.inventory && player.inventory.list()) || []; } catch (_) { return []; } };
+  // Without what is only lent to them: a shop would buy it.
+  const rowsOf = (player) => { const api = running(); if (api && api.ownRows) return api.ownRows(player) || []; try { return (player.inventory && player.inventory.list()) || []; } catch (_) { return []; } };
   const amountOf = (value) => {
     const n = Number(value);
     if (!Number.isSafeInteger(n) || n < 1) throw new Error("Invalid amount.");
@@ -122,6 +126,23 @@ function createShim(ctx) {
       .filter((r) => lower(r.itemId) === lower(def.nativeId) && (variation === null || (r.variation || "") === variation))
       .reduce((t, r) => t + (Number(r.count) || 0), 0);
   };
+
+  const giveNative = (player, def, n, options) => callNative(player, "give", [def.nativeId, n, giveOptions(def, options)], n, (answer) => {
+    const variation = (answer.item && answer.item.variation) || (options && options.variation);
+    return callNative(player, "remove", [def.nativeId, n, variation ? { variation } : {}], n);
+  });
+  // Every piece of clothing is a row of its own: without a variation, those that are theirs are named, the ones they are not wearing first.
+  async function removeNative(player, def, n, options) {
+    const wanted = options && options.variation ? String(options.variation).slice(0, 96) : null;
+    if (countNative(player, def, options) < n) throw new Error("Not enough items.");
+    const rows = rowsOf(player).filter((r) => lower(r.itemId) === lower(def.nativeId) && (wanted === null || (r.variation || "") === wanted)).sort((a, b) => Number(a.equipped === true) - Number(b.equipped === true));
+    if (rows.every((r) => !r.variation)) return callNative(player, "remove", [def.nativeId, n, {}], n, () => callNative(player, "give", [def.nativeId, n, {}], n));
+    const ops = [];
+    for (let left = n, i = 0; left > 0; i++) { const count = Math.min(left, Number(rows[i].count) || 0); left -= count; if (count) ops.push({ op: "remove", itemId: rows[i].itemId, count, ...(rows[i].variation ? { variation: rows[i].variation } : {}) }); }
+    const back = () => callNative(player, "patch", [ops.map((o) => ({ ...o, op: "give", ...(o.variation ? { identified: true } : {}) })), {}], n);
+    if (ops.length === 1) return callNative(player, "remove", [ops[0].itemId, n, ops[0].variation ? { variation: ops[0].variation } : {}], n, back);
+    return callNative(player, "patch", [ops, {}], n, back);
+  }
 
   const registered = new Map();   // name -> definition given to items.register
 
@@ -159,17 +180,13 @@ function createShim(ctx) {
   const inventoryApi = Object.freeze({
     async add(player, name, amount = 1, options = {}) {
       const n = amountOf(amount), found = need(name);
-      if (found.native) return callNative(player, "give", [found.native.nativeId, n, giveOptions(found.native, options)], n);
+      if (found.native) return giveNative(player, found.native, n, options);
       await customApi().addItem(player, found.custom.name, n, options && options.metadata);
       return n;
     },
     async remove(player, name, amount = 1, options = {}) {
       const n = amountOf(amount), found = need(name);
-      if (found.native) {
-        if (countNative(player, found.native, options) < n) throw new Error("Not enough items.");
-        const opts = options && options.variation ? { variation: String(options.variation).slice(0, 96) } : {};
-        return callNative(player, "remove", [found.native.nativeId, n, opts], n);
-      }
+      if (found.native) return removeNative(player, found.native, n, options);
       await customApi().removeItem(player, found.custom.name, n, options && options.metadata);
       return n;
     },
@@ -193,14 +210,13 @@ function createShim(ctx) {
       const def = need(item).native;
       if (!def) throw new Error("A game item is required.");
       const n = amountOf(amount);
-      return callNative(player, "give", [def.nativeId, n, giveOptions(def, options)], n);
+      return giveNative(player, def, n, options);
     },
     remove: async (player, item, amount, options = {}) => {
       const def = need(item).native;
       if (!def) throw new Error("A game item is required.");
       const n = amountOf(amount);
-      const opts = options && options.variation ? { variation: String(options.variation).slice(0, 96) } : {};
-      return callNative(player, "remove", [def.nativeId, n, opts], n);
+      return removeNative(player, def, n, options);
     },
   });
 
