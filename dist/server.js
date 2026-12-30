@@ -682,8 +682,6 @@ onClient("give", (player, req) => {
     }
     takeFromSlot(player, item, amount);
     writeBag(player); writeBag(target);
-    toast(player, "success", `Given ${amount}x ${stack.label} to ${nameOf(target)}`);
-    toast(target, "inform", `Received ${amount}x ${stack.label} from ${nameOf(player)}`);
     logger.info(`give: #${player.id} ${nameOf(player)} -> #${target.id} ${nameOf(target)}: ${stack.label} x${amount}`);
     refresh(player, 0); refresh(target, 60);
   });
@@ -798,7 +796,6 @@ onClient("drop", (player, req) => act(player, [playerKey(player), "drops"], asyn
   writeBag(player);
   const drop = addToGround(pos, world, stack, owner.key);
   writeDrops();
-  toast(player, "inform", `Dropped ${amount}x ${stack.label}`);
   logger.info(`drop: #${player.id} ${nameOf(player)}: ${stack.label} x${amount} at ${drop.x},${drop.y},${drop.z}`);
   refreshAll();
 }));
@@ -819,7 +816,6 @@ onClient("pickup", (player, req) => act(player, [playerKey(player), "drops"], as
   if (stack.amount <= 0) drop.stacks.splice(drop.stacks.indexOf(stack), 1);
   if (!drop.stacks.length) removeDrop(drop); else saveDrops();
   writeBag(player);
-  toast(player, "success", `Picked up ${amount}x ${stack.label}`);
   logger.info(`pickup: #${player.id} ${nameOf(player)}: ${stack.label} x${amount}`);
   refreshAll();
 }));
@@ -1056,7 +1052,6 @@ async function giveCommand(player, args, cmd = "giveitem") {
       if (owned < amount) return reply(`${target.id === player.id ? "You have" : `#${shownId(target)} has`} only ${owned} x ${label}: nothing was taken.`);
       await removeItem(target, args[0], amount);
       reply(`Taken ${amount} x ${label} from ${target.id === player.id ? "you" : `#${shownId(target)}`}.`);
-      if (target.id !== player.id) toast(target, "inform", `${amount} x ${label} taken from your bag.`);
       logger.info(`removeitem: #${player.id} -> #${target.id}: ${text(args[0], 96)} x${amount}`);
     } catch (error) { reply(`Could not take it: ${messageOf(error)}`); }
     return;
@@ -1064,7 +1059,6 @@ async function giveCommand(player, args, cmd = "giveitem") {
   try {
     const label = await addItem(target, args[0], amount);
     reply(`Given ${amount} x ${label} to ${target.id === player.id ? "you" : `#${shownId(target)}`}.`);
-    if (target.id !== player.id) toast(target, "inform", `You received ${amount} x ${label}.`);
     logger.info(`giveitem: #${player.id} -> #${target.id}: ${text(args[0], 96)} x${amount}`);
   } catch (error) { reply(`Could not give it: ${messageOf(error)}`); }
 }
@@ -1212,11 +1206,9 @@ function eat(player, food) {
   send(player, "fh-inventory:anim", { clip: `/Game/${clip}.${clip.split("/").pop()}`, clipMs: ms });
   setTimeout(() => {
     if (!hud) return;
-    const got = [];
     try {
-      if (hunger && hud.addHunger) { hud.addHunger(player, hunger); got.push(`hunger +${hunger}`); }
-      if (thirst && hud.addThirst) { hud.addThirst(player, thirst); got.push(`thirst +${thirst}`); }
-      if (got.length) toast(player, "success", `${food.label || food.name}: ${got.join(", ")}`);
+      if (hunger && hud.addHunger) hud.addHunger(player, hunger);
+      if (thirst && hud.addThirst) hud.addThirst(player, thirst);
     } catch (_) {}
   }, Number(food.delayMs) || Math.max(500, ms - 500));
 }
