@@ -63,7 +63,7 @@ const DEFAULTS = {
   startingWand: true,        // a new player starts with a wand in the slot. Missing from an older file: off
   startingGear: [],          // built-in store: GearIDs a new player receives already worn, e.g. "Head_034_Basic"
   startingItems: [],         // built-in store: [{ "name": "apple", "amount": 3 }] ("name" may be a game item id)
-  admins: [],                // accountIds allowed to use /giveitem and /stashpoint (hmp-admin is honoured too)
+  admins: [],                // accountIds allowed to use /giveitem and /stashpoint (hmp-admin and afk-adminmenu are honoured too)
   stashSlots: 150,
   stashRadius: 200,
   staffOnlyStashPoints: true,
@@ -954,11 +954,14 @@ function registerStashPoints() {
 }
 
 // ---- commands
+// What hmp-admin calls a permission, and what afk-adminmenu does.
+const AFK_PERMISSIONS = { "admin.inventory": "items", "admin.environment": "world" };
 async function isStaff(player, permission) {
   if (player.accountId && list(config.admins).includes(player.accountId)) return true;
   const admin = soft("hmp-admin");
-  if (!admin || !admin.permissions) return false;
-  try { return Boolean(await admin.permissions.has(player, permission)); } catch (_) { return false; }
+  try { if (admin && admin.permissions && await admin.permissions.has(player, permission) === true) return true; } catch (_) {}
+  const menu = soft("afk-adminmenu");
+  try { return Boolean(menu && menu.admin && await menu.admin.can(player, AFK_PERMISSIONS[permission]) === true); } catch (_) { return false; }
 }
 const findPlayer = (word) => {
   const w = lower(word).replace(/^#/, "");

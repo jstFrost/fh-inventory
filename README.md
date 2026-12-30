@@ -1,6 +1,6 @@
 # fh-inventory
 
-> **Version 1.2.0.** Feedback and bug reports are welcome: open an issue or write on [Discord](https://discord.gg/85mqp5gXMh).
+> **Version 1.2.1.** Feedback and bug reports are welcome: open an issue or write on [Discord](https://discord.gg/85mqp5gXMh).
 
 A slot inventory for ArcaneMP in the style of ox_inventory: bag, clothing slots, give, drop and pick up,
 personal stashes, food. **It needs nothing but ArcaneMP.**
@@ -9,7 +9,7 @@ personal stashes, food. **It needs nothing but ArcaneMP.**
 
 1. Copy the `fh-inventory` folder into your server's `resources/`.
 2. Start the server. `data/fh-inventory.json` is written with the defaults.
-3. Put your own `accountId` in `admins` to use `/giveitem` and `/stashpoint` (the server log prints it when you are refused).
+3. Staff of `hmp-admin` or `afk-adminmenu` can use the staff commands at once. Without them, put your own `accountId` in `admins` to use `/giveitem` and `/stashpoint` (the server log prints it when you are refused).
 
 ## Optional resources
 
@@ -20,6 +20,7 @@ Used only when they are present:
 | `hmp-core` | one bag per character instead of one per account |
 | `hrp-inventario` (only with `"backend": "hrp"`) | custom items, stashes and saving stay there. Not used by default: a resource with that name may only be a compatibility layer on top of this one |
 | `hmp-admin` | its permissions are honoured (`admin.inventory`, `admin.environment`) |
+| `afk-adminmenu` | its staff are staff here too: the permission `items` allows `/giveitem` and `/removeitem`, `world` allows `/stashpoint`. With the `hmp-inventory` of `compat` installed, its Items page also lists and gives the items your scripts register |
 | `hmp-interact` | stash prompts (otherwise a small F2 hint) |
 | `fh-target` | "Give item" on players, "Pick up" on drops |
 | `fh-lib`, `fh-hud` | notifications, hunger and thirst |
